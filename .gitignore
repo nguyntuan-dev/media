@@ -1,0 +1,46 @@
+# ── Downloaded media files ───────────────────────────────────
+downloads/
+*.mp4
+*.mp3
+*.webm
+*.flac
+*.wav
+*.m4a
+*.mkv
+*.jpg
+*.png
+*.webp
+
+# ── Python ──────────────────────────────────────────────────
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+venv/
+.venv/
+env/
+*.egg-info/
+
+# ── Secrets / Env ────────────────────────────────────────────
+.env
+*.env
+mediaflow.env
+
+# ── Logs ─────────────────────────────────────────────────────
+*.log
+logs/
+
+# ── Database local ───────────────────────────────────────────
+*.sqlite
+*.db
+
+# ── OS ───────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Editor ───────────────────────────────────────────────────
+.vscode/settings.json
+.idea/
+*.swp
