@@ -442,6 +442,27 @@ def do_download(url: str, platform: str, quality: str, fmt: str, output_id: str)
             }
 
     raise Exception("Không tìm thấy file sau khi tải!")
+import subprocess
+import os
+
+def images_to_video(output_id, fps=1):
+    input_pattern = os.path.join("downloads", f"{output_id}_%d.jpg")
+    output_file = os.path.join("downloads", f"{output_id}.mp4")
+
+    cmd = [
+        "ffmpeg",
+        "-y",
+        "-r", str(fps),
+        "-i", input_pattern,
+        "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
+        "-vf", "scale=720:1280",
+        output_file
+    ]
+
+    subprocess.run(cmd, check=True)
+
+    return output_file
 
 def download_tiktok_photo_api(url, output_id):
     import requests, os
