@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from pydantic import BaseModel
 from typing import Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from collections import defaultdict
 from sqlalchemy import create_engine, Column, Integer, String, DateTime, BigInteger, Text
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
@@ -19,7 +19,7 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 import uuid, time, re, logging, os, yt_dlp
-
+import requests , zipfile
 # ============================================================
 #  CẤU HÌNH — SỬA Ở ĐÂY
 # ============================================================
@@ -338,23 +338,143 @@ def fetch_video_info(url: str) -> dict:
 #  YT-DLP — Tải video thật
 # ============================================================
 def do_download(url: str, platform: str, quality: str, fmt: str, output_id: str) -> dict:
+    import requests, zipfile
+
     output_path = os.path.join(DOWNLOAD_DIR, f"{output_id}.%(ext)s")
-    opts        = get_ydl_opts(platform, quality, fmt, output_path)
+
+    # =====================================================
+    # 🎯 TIKTOK HANDLE (video + photo)
+    # =====================================================
+    if platform == "tiktok":
+
+        # 👉 CASE 1: link dạng /photo/ → dùng API ngoài
+        if "/photo/" in url:
+            files = download_tiktok_photo_api(url, output_id)
+
+            # zip lại để frontend tải 1 file
+            zip_name = f"{output_id}.zip"
+            zip_path = os.path.join(DOWNLOAD_DIR, zip_name)
+
+            with zipfile.ZipFile(zip_path, 'w') as zipf:
+                for f in files:
+                    zipf.write(os.path.join(DOWNLOAD_DIR, f), f)
+
+            return {
+                "filename": zip_name,
+                "file_size": os.path.getsize(zip_path),
+            }
+
+        # 👉 CASE 2: thử yt-dlp (video hoặc slideshow cũ)
+        try:
+            with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True}) as ydl:
+                info = ydl.extract_info(url, download=False)
+
+            # 👉 nếu là slideshow kiểu cũ (có entries)
+            if info.get("entries"):
+                files = []
+
+                headers = {
+                    "User-Agent": "Mozilla/5.0",
+                    "Referer": "https://www.tiktok.com/"
+                }
+
+                for i, entry in enumerate(info["entries"]):
+                    img_url = entry.get("url")
+                    if not img_url:
+                        continue
+
+                    r = requests.get(img_url, headers=headers, timeout=10)
+                    if r.status_code != 200:
+                        continue
+
+                    filename = f"{output_id}_{i}.jpg"
+                    path = os.path.join(DOWNLOAD_DIR, filename)
+
+                    with open(path, "wb") as f:
+                        f.write(r.content)
+
+                    files.append(filename)
+
+                # zip lại
+                zip_name = f"{output_id}.zip"
+                zip_path = os.path.join(DOWNLOAD_DIR, zip_name)
+
+                with zipfile.ZipFile(zip_path, 'w') as zipf:
+                    for f in files:
+                        zipf.write(os.path.join(DOWNLOAD_DIR, f), f)
+
+                return {
+                    "filename": zip_name,
+                    "file_size": os.path.getsize(zip_path),
+                }
+
+        except Exception as e:
+            # 👉 fallback API nếu yt-dlp fail
+            files = download_tiktok_photo_api(url, output_id)
+
+            zip_name = f"{output_id}.zip"
+            zip_path = os.path.join(DOWNLOAD_DIR, zip_name)
+
+            with zipfile.ZipFile(zip_path, 'w') as zipf:
+                for f in files:
+                    zipf.write(os.path.join(DOWNLOAD_DIR, f), f)
+
+            return {
+                "filename": zip_name,
+                "file_size": os.path.getsize(zip_path),
+            }
+
+    # =====================================================
+    # 🎬 VIDEO NORMAL (YouTube, Facebook, TikTok video)
+    # =====================================================
+    opts = get_ydl_opts(platform, quality, fmt, output_path)
 
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.download([url])
 
-    # Tìm file vừa tải trong thư mục downloads
+    # tìm file vừa tải
     for f in sorted(os.listdir(DOWNLOAD_DIR)):
         if f.startswith(output_id):
             full_path = os.path.join(DOWNLOAD_DIR, f)
             return {
-                "filename":  f,
+                "filename": f,
                 "file_size": os.path.getsize(full_path),
             }
 
     raise Exception("Không tìm thấy file sau khi tải!")
 
+def download_tiktok_photo_api(url, output_id):
+    import requests, os
+
+    api = f"https://www.tikwm.com/api/?url={url}"
+
+    res = requests.get(api, timeout=10).json()
+    images = res.get("data", {}).get("images", [])
+
+    if not images:
+        raise Exception("Không lấy được ảnh từ TikTok API")
+
+    headers = {
+        "User-Agent": "Mozilla/5.0"
+    }
+
+    files = []
+
+    for i, img_url in enumerate(images):
+        r = requests.get(img_url, headers=headers, timeout=10)
+
+        if r.status_code != 200:
+            continue
+
+        filename = f"{output_id}_{i}.jpg"
+        path = os.path.join(DOWNLOAD_DIR, filename)
+
+        with open(path, "wb") as f:
+            f.write(r.content)
+
+        files.append(filename)
+
+    return files
 # ============================================================
 #  HEALTH
 # ============================================================
